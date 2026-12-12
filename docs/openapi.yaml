@@ -1,0 +1,299 @@
+openapi: 3.0.3
+info:
+  title: Customer Support Ticket API
+  version: 1.0.0
+  description: >
+    JWT-secured REST backend for a Flutter customer-support app. Users raise and track tickets; administrators
+    review them and move them OPEN -> IN_PROGRESS -> RESOLVED.
+servers:
+  - url: http://localhost:8080/api/v1
+tags:
+  - name: Auth
+  - name: Profile
+  - name: Tickets
+security:
+  - bearerAuth: []
+paths:
+  /auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a new USER account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+            example: { name: Jane Doe, email: jane@example.com, password: Correct-Horse-9 }
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+              example: { id: 3, name: Jane Doe, email: jane@example.com, role: USER, createdAt: '2026-12-12T10:15:30.123456Z' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '409':
+          description: Email already registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { timestamp: '2026-12-12T10:15:30Z', status: 409, code: EMAIL_ALREADY_EXISTS, message: An account with this email already exists, path: /api/v1/auth/register, details: [] }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in and receive a bearer token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+            example: { email: jane@example.com, password: Correct-Horse-9 }
+      responses:
+        '200':
+          description: Authenticated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LoginResponse' }
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiJ9.example.signature
+                tokenType: Bearer
+                expiresIn: 3600
+                expiresAt: '2026-12-12T11:15:30Z'
+                user: { id: 3, name: Jane Doe, email: jane@example.com, role: USER, createdAt: '2026-12-12T10:15:30.123456Z' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { timestamp: '2026-12-12T10:15:30Z', status: 401, code: INVALID_CREDENTIALS, message: Invalid email or password, path: /api/v1/auth/login, details: [] }
+  /me:
+    get:
+      tags: [Profile]
+      summary: Current user profile
+      responses:
+        '200':
+          description: Profile (never includes password data)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /tickets:
+    post:
+      tags: [Tickets]
+      summary: Create a ticket (status OPEN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateTicketRequest' }
+            example: { title: Cannot log in, description: The login screen keeps showing a spinner. }
+      responses:
+        '201':
+          description: Ticket created
+          headers:
+            Location:
+              schema: { type: string }
+              example: /api/v1/tickets/12
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ticket' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    get:
+      tags: [Tickets]
+      summary: List own tickets (admin - all tickets)
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/TicketStatus' }
+        - name: page
+          in: query
+          description: Zero-based page index
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: A page of tickets, newest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TicketPage' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /tickets/{id}:
+    get:
+      tags: [Tickets]
+      summary: Fetch one ticket (owner or admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: The ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ticket' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: Ticket does not exist or belongs to another user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /tickets/{id}/status:
+    patch:
+      tags: [Tickets]
+      summary: Update ticket status (admin only)
+      description: Allowed transitions are OPEN to IN_PROGRESS and IN_PROGRESS to RESOLVED.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateStatusRequest' }
+            example: { status: IN_PROGRESS }
+      responses:
+        '200':
+          description: Updated ticket
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ticket' }
+        '400': { $ref: '#/components/responses/ValidationError' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Caller is not an administrator
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { timestamp: '2026-12-12T10:25:00Z', status: 403, code: ACCESS_DENIED, message: You do not have permission to perform this action, path: /api/v1/tickets/12/status, details: [] }
+        '404':
+          description: Ticket not found
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: Invalid transition or concurrent modification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                timestamp: '2026-12-12T10:25:00Z'
+                status: 409
+                code: INVALID_STATUS_TRANSITION
+                message: Cannot change ticket status from OPEN to RESOLVED
+                path: /api/v1/tickets/12/status
+                details: [ { field: status, message: 'Allowed next status from OPEN: IN_PROGRESS' } ]
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Unauthorized:
+      description: Missing, invalid or expired token (code AUTHENTICATION_REQUIRED, INVALID_TOKEN or TOKEN_EXPIRED)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { timestamp: '2026-12-12T10:25:00Z', status: 401, code: TOKEN_EXPIRED, message: Access token has expired. Log in again, path: /api/v1/me, details: [] }
+    ValidationError:
+      description: Request failed validation
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            timestamp: '2026-12-12T10:25:00Z'
+            status: 400
+            code: VALIDATION_ERROR
+            message: Request validation failed
+            path: /api/v1/auth/register
+            details: [ { field: email, message: email must be a valid email address } ]
+  schemas:
+    Role: { type: string, enum: [USER, ADMIN] }
+    TicketStatus: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED] }
+    RegisterRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 8, maxLength: 72, format: password }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string }
+        password: { type: string, format: password }
+    User:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        createdAt: { type: string, format: date-time }
+    LoginResponse:
+      type: object
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, example: Bearer }
+        expiresIn: { type: integer, format: int64, description: Token lifetime in seconds }
+        expiresAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/User' }
+    CreateTicketRequest:
+      type: object
+      required: [title, description]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 150 }
+        description: { type: string, minLength: 10, maxLength: 2000 }
+    UpdateStatusRequest:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: '#/components/schemas/TicketStatus' }
+    Ticket:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        description: { type: string }
+        status: { $ref: '#/components/schemas/TicketStatus' }
+        ownerId: { type: integer, format: int64 }
+        ownerName: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    TicketPage:
+      type: object
+      properties:
+        content:
+          type: array
+          items: { $ref: '#/components/schemas/Ticket' }
+        page: { type: integer, description: Zero-based }
+        size: { type: integer }
+        totalElements: { type: integer, format: int64 }
+        totalPages: { type: integer }
+        first: { type: boolean }
+        last: { type: boolean }
+        hasNext: { type: boolean }
+    FieldIssue:
+      type: object
+      properties:
+        field: { type: string }
+        message: { type: string }
+    Error:
+      type: object
+      properties:
+        timestamp: { type: string, format: date-time }
+        status: { type: integer }
+        code:
+          type: string
+          enum: [VALIDATION_ERROR, MALFORMED_REQUEST, AUTHENTICATION_REQUIRED, INVALID_CREDENTIALS, INVALID_TOKEN, TOKEN_EXPIRED, ACCESS_DENIED, NOT_FOUND, TICKET_NOT_FOUND, METHOD_NOT_ALLOWED, NOT_ACCEPTABLE, UNSUPPORTED_MEDIA_TYPE, EMAIL_ALREADY_EXISTS, INVALID_STATUS_TRANSITION, CONCURRENT_MODIFICATION, DATA_CONFLICT, INTERNAL_ERROR]
+        message: { type: string }
+        path: { type: string }
+        details:
+          type: array
+          items: { $ref: '#/components/schemas/FieldIssue' }
